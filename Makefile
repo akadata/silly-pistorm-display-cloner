@@ -22,7 +22,7 @@ fb2ami.native: $(SRC)
 	$(CC) $(CFLAGS) -march=native -o $@ $(SRC) $(LIBS)
 
 clean:
-	rm -f fb2ami.zero fb2ami.pi4 fb2ami.native
+	rm -f fb2ami.zero fb2ami.pi4 fb2ami.native fb2ami
 
 # optional: install chosen binary name into /usr/local/bin/fb2ami
 # usage: sudo make install BIN=fb2ami.zero
