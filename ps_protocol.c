@@ -278,18 +278,19 @@ unsigned int ps_get_ipl_zero() {
 
 #define INT2_ENABLED 1
 
-void ps_update_irq() {
-  unsigned int ipl = 0;
-
-  if (!ps_get_ipl_zero()) {
-    unsigned int status = ps_read_status_reg();
-    ipl = (status & 0xe000) >> 13;
-  }
-
-  /*if (ipl < 2 && INT2_ENABLED && emu_int2_req()) {
-    ipl = 2;
-  }*/
-/*
-  m68k_set_irq(ipl);
-*/
-}
+//void ps_update_irq() { 
+//
+// unsigned int ipl = 0;
+//
+//  if (!ps_get_ipl_zero()) {
+//    unsigned int status = ps_read_status_reg();
+//    ipl = (status & 0xe000) >> 13;
+//  }
+//
+//  /*if (ipl < 2 && INT2_ENABLED && emu_int2_req()) {
+//    ipl = 2;
+//  }*/
+///*
+//  m68k_set_irq(ipl);
+//*/
+//}

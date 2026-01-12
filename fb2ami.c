@@ -14,6 +14,13 @@
 #include <syslog.h>
 #include <unistd.h>
 
+
+#include <linux/fb.h>
+#include <sys/ioctl.h>
+#include <string.h>
+
+
+
 // Some important Amiga Chipset Registers
 #define VPOSR 0xDFF004
 #define INTREQR 0xDFF01E
@@ -106,7 +113,7 @@ void fb2grey(void *dest, uint16_t *src, uint16_t x, uint16_t y,
 
 static void c2p(unsigned char *source, unsigned char *dest, unsigned int width,
                 unsigned int height, unsigned int planes) {
-  unsigned int alignedwidth, x, y, p, bpr, bpl;
+  unsigned int  x, y, p, bpr, bpl; // removed alignedwidth its not used
   // alignedwidth = (width + 15) & ~15;
   // bpr = alignedwidth / 8;
   bpr = width / 8;
@@ -132,56 +139,59 @@ static void c2p(unsigned char *source, unsigned char *dest, unsigned int width,
 }
 
 int process() {
-  DISPMANX_DISPLAY_HANDLE_T display;
-  DISPMANX_MODEINFO_T display_info;
-  DISPMANX_RESOURCE_HANDLE_T screen_resource;
-  VC_IMAGE_TRANSFORM_T transform;
-  uint32_t image_prt;
-  VC_RECT_T rect1;
-  int ret;
+  int fbfd = open("/dev/fb0", O_RDONLY);
+  if (fbfd < 0) { perror("open /dev/fb0"); return -1; }
 
-  bcm_host_init();
+  struct fb_var_screeninfo v;
+  struct fb_fix_screeninfo f;
 
-  display = vc_dispmanx_display_open(0);
-  if (!display) {
-    syslog(LOG_ERR, "Unable to open primary display");
-    return -1;
-  }
-  ret = vc_dispmanx_display_get_info(display, &display_info);
-  if (ret) {
-    syslog(LOG_ERR, "Unable to get primary display information");
-    return -1;
-  }
-  syslog(LOG_INFO, "Primary display is %d x %d", display_info.width,
-         display_info.height);
+  if (ioctl(fbfd, FBIOGET_VSCREENINFO, &v) < 0) { perror("FBIOGET_VSCREENINFO"); return -1; }
+  if (ioctl(fbfd, FBIOGET_FSCREENINFO, &f) < 0) { perror("FBIOGET_FSCREENINFO"); return -1; }
 
-  screen_resource =
-      vc_dispmanx_resource_create(VC_IMAGE_RGB565, 320, 240, &image_prt);
-  if (!screen_resource) {
-    syslog(LOG_ERR, "Unable to create screen buffer");
-    vc_dispmanx_display_close(display);
+  if (v.bits_per_pixel != 16) {
+    fprintf(stderr, "Expected 16bpp RGB565, got %u\n", v.bits_per_pixel);
     return -1;
   }
 
-  vc_dispmanx_rect_set(&rect1, 0, 0, 320, 240);
+  uint8_t *fb = mmap(NULL, f.smem_len, PROT_READ, MAP_SHARED, fbfd, 0);
+  if (fb == MAP_FAILED) { perror("mmap fb"); return -1; }
 
+  const int src_w = v.xres;
+  const int src_h = v.yres;
+  const int src_stride = f.line_length;      // bytes per row
+  const int dst_w = 320;
+  const int dst_h = 240;
+
+  // Nearest-neighbour downscale from full screen -> 320x240 greyscale -> 4bpp planar
   while (1) {
+    for (int y = 0; y < dst_h; y++) {
+      int sy = (y * src_h) / dst_h;
+      uint16_t *row = (uint16_t *)(fb + sy * src_stride);
 
-    ret = vc_dispmanx_snapshot(display, screen_resource, 0);
-    vc_dispmanx_resource_read_data(screen_resource, &rect1, fbdata,
-                                   320 * 16 / 8);
-    // usleep(25 * 1000);
+      for (int x = 0; x < dst_w; x++) {
+        int sx = (x * src_w) / dst_w;
+        uint16_t px = row[sx]; // RGB565
 
-    fb2grey(eight, (uint16_t *)fbdata, 320, 240, 2);
+        int r = (px >> 11) & 0x1F;
+        int g = (px >>  5) & 0x3F;
+        int b = (px >>  0) & 0x1F;
+
+        // quick grey (0..63-ish), then shrink to 0..15 with >>2 in fb2grey() style
+        uint8_t grey = (uint8_t)((r * 3 + g * 6 + b * 1) / 10);
+        eight[y * dst_w + x] = (grey >> 2); // 0..15
+      }
+    }
+
+    memset(planar, 0, sizeof(planar));
     c2p(eight, planar, 320, 240, 4);
 
     for (uint32_t i = 0; i < (0x2580 * 4); i += 2)
       write16(BP1BASE + i, (planar[i + 1]) | planar[i] << 8);
   }
 
-  ret = vc_dispmanx_resource_delete(screen_resource);
-  vc_dispmanx_display_close(display);
+  return 0;
 }
+
 
 int main(int argc, char **argv) {
 
